@@ -4,6 +4,71 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1](https://github.com/jamesgober/emdb-rs/compare/v1.1.0...v1.1.1) - 2026-12-27
+
+> **Upgrade recommended on Windows.** A power cut during `compact()` could
+> leave the database empty at its next open. If a database came up empty
+> after a power cut, read "If it happened" below before opening it again.
+
+No API change and no change on disk: 1.1.1 opens every 1.x database and
+1.1.0 opens every database 1.1.1 writes. MSRV stays at Rust 1.75 and there
+are no new dependencies.
+
+### Fixed
+
+- **On Windows, a power cut during a compaction could leave an empty
+  database.** NTFS replaces a file by a rename in two steps: the old file is
+  removed, then the new one takes its name. A power cut between them left the
+  database file missing and the compacted journal whole under
+  `<path>.compact.tmp`. The next open created an empty database file, opened
+  it under the existing `.meta`, and (1.1.0) removed `<path>.compact.tmp` as
+  a leftover. The open now puts `<path>.compact.tmp` in place first, when
+  every frame in it verifies and it ends on a frame boundary; the records are
+  then checked under `.meta` as in any open. Otherwise the open fails with
+  `Error::InvalidConfig` and keeps the file. Every version with compaction is
+  affected. ext4 and XFS rename in one step.
+- **An empty database file beside a compacted journal with records is
+  refused** with `Error::InvalidConfig`, and nothing is removed, instead of
+  opening an empty database and removing the journal. Move
+  `<path>.compact.tmp` to `<path>` if the database should hold its records.
+- **A backup that lost its name the same way is put in place** when the
+  backup is opened: `<target>.backup.tmp`, once its sidecar is at
+  `<target>.meta`.
+- **A failed rename at a compaction could lose the database.** When the
+  rename failed after removing the database file, the compacted journal was
+  removed and the database went on writing to a file no longer in the
+  directory. The rename is now tried once more; if it fails again, the
+  journal is kept for the next open and the database takes no more writes
+  (reads go on).
+
+### If it happened
+
+- On 1.1.1, the open puts the compacted journal back by itself.
+- On 1.0.x, an open after the cut started an empty database but left
+  `<path>.compact.tmp` until the next `compact()`. If that file is still
+  there, close the database and move it to `<path>`. Writes made into the
+  empty database since are lost.
+- On 1.1.0, the first open after the cut removed `<path>.compact.tmp`, and
+  the records cannot be recovered from it. Restore from a backup.
+
+### Tests
+
+- `tests/lost_name.rs`: a compacted journal left without the database file
+  is put in place (with and without encryption); a cut-off one, or one that
+  is not a journal, is refused and kept byte for byte; an empty database
+  file beside a compacted journal is refused; a backup left without its name
+  is put in place. All five fail on 1.1.0.
+- A rename that fails after removing the database file is tried again; one
+  that keeps failing keeps the journal and refuses writes.
+
+### Known limits (for 2.0)
+
+- An empty database file beside a `.meta` that belonged to a filled one
+  opens as an empty database: the sidecar holds no length or count to tell.
+- A backup to an existing target renames the sidecar, then the journal. A
+  stop between the two leaves the new sidecar with the old journal; with
+  the same key setup it opens, otherwise it is refused.
+
 ## [1.1.0](https://github.com/jamesgober/emdb-rs/compare/v1.0.3...v1.1.0) - 2026-11-12
 
 > **Upgrade recommended.** In 1.0.3 a record whose checksum field, or one

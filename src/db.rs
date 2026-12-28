@@ -154,6 +154,9 @@ impl Emdb {
         // data file is created below, so a database that is missing
         // next to its `.encbak` copy is still recognised as such.
         crate::encryption_admin::finish_interrupted_rewrite(&engine_path)?;
+        // Put back a compacted or backed-up journal a rename left
+        // without the database's name, before the file is created below.
+        crate::storage::engine::finish_interrupted_replace(&engine_path)?;
         // Create a missing database file owner-only before the engine
         // opens it. An empty data file without a `.meta` sidecar is a
         // fresh database.
