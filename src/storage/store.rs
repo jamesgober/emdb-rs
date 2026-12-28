@@ -423,6 +423,15 @@ impl Store {
         drop(old_journal);
     }
 
+    /// Close the journal for appends: every later write and flush
+    /// fails, while reads go on from the current mapping. Used when a
+    /// compaction's rename removed the database file and could not put
+    /// the compacted one in its place, so nothing is appended to a file
+    /// the next open will not read.
+    pub(crate) fn close_journal(&self) {
+        drop(self.journal.write().take());
+    }
+
     /// Append a payload to the journal. Returns the byte offset
     /// of the payload's first byte within the journal file;
     /// this is what the engine stores in its in-memory index.

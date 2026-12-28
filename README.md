@@ -167,9 +167,11 @@ tuning notes.
 
 ## Status
 
-**v1.1.0.** Use 1.1.0 or later: 1.0.0 through 1.0.2 lose writes made
-after `compact()` and are yanked, and 1.0.3 could drop records after a
-zeroed sector in the journal (see the [CHANGELOG](CHANGELOG.md)).
+**v1.1.1.** Use 1.1.1 or later: 1.0.0 through 1.0.2 lose writes made
+after `compact()` and are yanked, 1.0.3 could drop records after a zeroed
+sector in the journal, and on Windows a power cut during `compact()` could
+leave 1.1.0 and earlier with an empty database (see the
+[CHANGELOG](CHANGELOG.md)).
 The 1.x line is
 API-stable and on-disk-format-stable per
 [`docs/STABILITY-1.0.md`](docs/STABILITY-1.0.md). The storage substrate is a
