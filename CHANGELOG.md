@@ -33,7 +33,12 @@ are no new dependencies.
   `<path>.compact.tmp` to `<path>` if the database should hold its records.
 - **A backup that lost its name the same way is put in place** when the
   backup is opened: `<target>.backup.tmp`, once its sidecar is at
-  `<target>.meta`.
+  `<target>.meta`. A `.backup.tmp` without that sidecar is a backup that
+  did not finish, and is left alone as before.
+- **A failed rename at a backup could lose both backups.** When the rename
+  of the new journal failed after removing the old backup, the new one was
+  removed too. It is now tried once more; if it fails again, the new
+  journal is kept, and opening the target puts it in place.
 - **A failed rename at a compaction could lose the database.** When the
   rename failed after removing the database file, the compacted journal was
   removed and the database went on writing to a file no longer in the
@@ -57,9 +62,11 @@ are no new dependencies.
   is put in place (with and without encryption); a cut-off one, or one that
   is not a journal, is refused and kept byte for byte; an empty database
   file beside a compacted journal is refused; a backup left without its name
-  is put in place. All five fail on 1.1.0.
+  is put in place, and a backup journal without its sidecar is not. The
+  first five fail on 1.1.0.
 - A rename that fails after removing the database file is tried again; one
-  that keeps failing keeps the journal and refuses writes.
+  that keeps failing keeps the journal and refuses writes. The same for a
+  backup over an existing one, whose new journal is kept.
 
 ### Known limits (for 2.0)
 

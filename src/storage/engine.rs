@@ -1920,9 +1920,21 @@ impl Engine {
 
         // The sidecar goes first: once `target` names the new journal,
         // `<target>.meta` already describes it.
-        let committed =
-            std::fs::rename(&tmp_meta, &target_meta).and_then(|()| std::fs::rename(&tmp, target));
+        let committed = std::fs::rename(&tmp_meta, &target_meta).and_then(|()| {
+            rename_over(&tmp, target).or_else(|err| match present(target) {
+                // The rename removed the old backup and failed after: the
+                // new journal is whole, so one more try.
+                Ok(false) => rename_over(&tmp, target).map_err(|_| err),
+                _ => Err(err),
+            })
+        });
         if let Err(err) = committed {
+            // The sidecar is at `<target>.meta` and no journal holds the
+            // target's name: the new journal is kept, and opening the
+            // target puts it in place (`finish_interrupted_replace`).
+            if matches!(present(&tmp_meta), Ok(false)) && matches!(present(target), Ok(false)) {
+                return Err(Error::Io(err));
+            }
             let _ignored = remove_if_exists(&tmp);
             let _ignored = remove_if_exists(&tmp_meta);
             return Err(Error::Io(err));
@@ -2814,8 +2826,9 @@ const REPLACE_BESIDE_EMPTY: &str = "the database file is empty and a compaction 
 /// power cut between them leaves the database file missing and the new
 /// journal whole beside it: `<path>.compact.tmp` from a compaction, or
 /// `<path>.backup.tmp` from a backup to `path`, whose sidecar was
-/// already renamed to `<path>.meta`. Both were synced before the
-/// rename. Such a journal is put in place when every frame in it
+/// already renamed to `<path>.meta` (without that sidecar, a
+/// `.backup.tmp` may be a backup still writing its records, and it is
+/// left alone). Both were synced before the rename. Such a journal is put in place when every frame in it
 /// verifies and it ends on a frame boundary; the open that follows
 /// checks its records under `<path>.meta` as for any database.
 ///
@@ -2842,9 +2855,15 @@ pub(crate) fn finish_interrupted_replace(path: &Path) -> Result<()> {
         Err(err) => return Err(Error::Io(err)),
     }
     let backup = backup_temp_path(path);
+    // A backup's journal only once its sidecar was renamed: `<path>.meta`
+    // there and `<path>.backup.tmp.meta` gone. A backup still writing its
+    // records, or stopped while it did, has no sidecar at all.
     let from = if present(&compacted)? {
         compacted
-    } else if present(&backup)? && !present(&meta::meta_path_for(&backup))? {
+    } else if present(&backup)?
+        && !present(&meta::meta_path_for(&backup))?
+        && present(&meta::meta_path_for(path))?
+    {
         backup
     } else {
         return Ok(());
@@ -3129,6 +3148,37 @@ mod rename_tests {
         assert_eq!(db.get("k19").unwrap(), Some(b"v19".to_vec()));
         assert_eq!(db.get("after").unwrap(), Some(b"compaction".to_vec()));
         drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_a_backup_rename_that_fails_after_removing_the_old_backup_keeps_the_new_one() {
+        let dir = tmp_dir("backup-rename");
+        let path = dir.join("db.emdb");
+        let target = dir.join("backup.emdb");
+        let db = Emdb::open(&path).unwrap();
+        fill(&db);
+        db.backup_to(&target).unwrap();
+        // Tried again once.
+        db.insert("second", "backup").unwrap();
+        CUT_RENAMES.with(|cut| cut.set(1));
+        db.backup_to(&target).unwrap();
+        assert_eq!(CUT_RENAMES.with(std::cell::Cell::get), 0);
+        // Fails twice: the new journal is kept, and opening the target
+        // puts it in place.
+        db.insert("third", "backup").unwrap();
+        CUT_RENAMES.with(|cut| cut.set(2));
+        assert!(db.backup_to(&target).is_err());
+        CUT_RENAMES.with(|cut| cut.set(0));
+        assert!(!target.exists());
+        assert!(super::backup_temp_path(&target).exists());
+        drop(db);
+        let backup = Emdb::open(&target).unwrap();
+        assert_eq!(backup.get("k19").unwrap(), Some(b"v19".to_vec()));
+        assert_eq!(backup.get("second").unwrap(), Some(b"backup".to_vec()));
+        assert_eq!(backup.get("third").unwrap(), Some(b"backup".to_vec()));
+        assert!(!super::backup_temp_path(&target).exists());
+        drop(backup);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

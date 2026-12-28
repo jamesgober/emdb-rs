@@ -134,6 +134,31 @@ fn a_backup_left_without_its_name_is_put_in_place() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_backup_journal_without_its_sidecar_is_left_alone() -> Result<()> {
+    let dir = tmp_dir("backup-unfinished");
+    let path = dir.join("db.emdb");
+    let target = dir.join("backup.emdb");
+    {
+        let db = Emdb::open(&path)?;
+        fill(&db)?;
+        db.backup_to(&target)?;
+    }
+    // A first backup stopped after its records, before its sidecar was
+    // written or renamed: no target, no sidecar, the journal whole up to a
+    // frame boundary. It is not taken for a whole backup.
+    let tmp = sibling(&target, ".backup.tmp");
+    std::fs::rename(&target, &tmp)?;
+    std::fs::remove_file(sibling(&target, ".meta"))?;
+    let journal = std::fs::read(&tmp)?;
+
+    let opened = Emdb::open(&target)?;
+    assert_eq!(opened.get("k10")?, None);
+    assert_eq!(std::fs::read(&tmp)?, journal);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
 #[cfg(feature = "encrypt")]
 #[test]
 fn an_encrypted_compacted_journal_left_without_the_database_file_is_put_in_place() -> Result<()> {
